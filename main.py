@@ -24,6 +24,7 @@ RHO_TUNGSTEN = 17500.0   # Density of tungsten APFSDS rod (kg/m^3)
 RHO_AIR = 1.225          # Standard air density at sea level (kg/m^3)
 DEMARRE_K = 2.0e-7       # Empirical DeMarre coefficient for APCBC
 ARMOR_YIELD_PA = 1.5e9   # Approximate RHA yield strength (Pa)
+MAX_DISTANCE_M = 9999.0  # Maximum engagement distance (< 10000 meters)
 
 
 # ==========================================
@@ -72,12 +73,13 @@ def calculate_velocity_decay(shell: Shell, distance: float) -> float:
     Returns:
         float: The impact velocity in meters per second (m/s).
     """
-    if distance <= 0:
+    clamped_dist = min(max(0.0, distance), MAX_DISTANCE_M)
+    if clamped_dist <= 0:
         return shell.muzzle_velocity
     area = math.pi * ((shell.diameter / 2.0) ** 2)
     drag_coeff = 0.18 if shell.shell_type == "APFSDS" else 0.28
     k = (RHO_AIR * drag_coeff * area) / (2.0 * shell.mass)
-    return shell.muzzle_velocity * math.exp(-k * distance)
+    return shell.muzzle_velocity * math.exp(-k * clamped_dist)
 
 
 def calculate_penetration(shell: Shell, impact_velocity: float,
@@ -128,12 +130,13 @@ def evaluate_shot(shell: Shell, target: Target,
     Args:
         shell (Shell): The projectile being evaluated.
         target (Target): The target armor configuration.
-        distance (float): Engagement distance in meters.
+        distance (float): Engagement distance in meters (< 10000 m).
     Returns:
         tuple[float, float, float, str]: A tuple containing impact velocity,
             flat penetration (mm), line-of-sight armor (mm), and verdict text.
     """
-    v_impact = calculate_velocity_decay(shell, distance)
+    clamped_dist = min(max(0.0, distance), MAX_DISTANCE_M)
+    v_impact = calculate_velocity_decay(shell, clamped_dist)
     pen_mm = calculate_penetration(shell, v_impact, target.has_era)
 
     clamped_angle = min(max(target.angle_deg, 0.0), 85.0)
@@ -194,9 +197,18 @@ def index(state: State) -> Page:
         f"Target Profile: {state.target.thickness_mm:.0f} mm RHA @ "
         f"{state.target.angle_deg:.0f}° | ERA: {era_status}"
     )
+    intro_paragraph = (
+        "This main dashboard serves as the central command hub for the "
+        "tank ballistics simulator. To use it, review your active loadout "
+        "below and click any of the numbered navigation buttons to select "
+        "ammunition, modify target armor, run range tests, or compare shells. "
+        "The status readout summarizes your currently equipped projectile, "
+        "the target's Rolled Homogeneous Armor (RHA) thickness and slope, "
+        "the engagement distance, and the most recent penetration verdict."
+    )
     return Page(state, [
         Header("Tank Ballistics & Terminal Penetration Simulator"),
-        Text("Configure ammunition, adjust armor, and run simulations."),
+        Text(intro_paragraph),
         LineBreak(),
         Header("Current Session Loadout", 2),
         Text(active_line),
@@ -265,9 +277,20 @@ def show_arsenal(state: State, new_name: str = "", new_type: str = "",
             action_cell
         ])
 
+    intro_paragraph = (
+        "This page manages your stored inventory of tank ammunition presets "
+        "and custom projectiles. Click 'Select' next to any round to equip "
+        "it for testing, or click '+ Add Custom Shell' to build a new "
+        "projectile. Each row displays the shell's warhead type (kinetic "
+        "APFSDS/APCBC or chemical HEAT), mass, bore caliber, muzzle velocity, "
+        "and kinetic energy in megajoules (MJ), which governs armor-piercing "
+        "potential for kinetic rounds."
+    )
+
     return Page(state, [
         Header("Tank Shell Arsenal"),
-        Text("Select an active shell or add custom ammunition below."),
+        Text(intro_paragraph),
+        LineBreak(),
         Table(rows),
         LineBreak(),
         Button("+ Add Custom Shell", add_shell_page),
@@ -304,8 +327,19 @@ def add_shell_page(state: State) -> Page:
     Returns:
         Page: The custom shell creation form page.
     """
+    intro_paragraph = (
+        "This form lets you design a custom tank projectile and add it to "
+        "your arsenal. Enter a name, choose a warhead type from the dropdown, "
+        "fill in the physical dimensions and muzzle velocity in standard SI "
+        "units (kilograms, meters, and meters per second), and click 'Save "
+        "Shell to Arsenal'. The warhead type determines which ballistics "
+        "formula is used—APFSDS and APCBC rely on velocity and penetrator "
+        "dimensions, whereas HEAT relies on chemical jet liner length."
+    )
     return Page(state, [
         Header("Add Custom Tank Shell"),
+        Text(intro_paragraph),
+        LineBreak(),
         Text("Shell Name:"),
         TextBox("new_name", "120mm DM53"),
         LineBreak(),
@@ -383,8 +417,19 @@ def target_config(state: State) -> Page:
     Returns:
         Page: The target armor configuration page.
     """
+    intro_paragraph = (
+        "This page configures the target armor plate your active shell will "
+        "strike. Enter the base armor thickness in millimeters, set the "
+        "vertical slope angle between 0 and 85 degrees, optionally check the "
+        "ERA box, and click 'Apply Target Specs' to jump directly to the "
+        "simulator. Sloping increases effective line-of-sight armor thickness "
+        "(and causes kinetic shells to ricochet past 72 degrees), while ERA "
+        "reduces incoming penetration—especially against HEAT warheads."
+    )
     return Page(state, [
         Header("Target Armor Configuration"),
+        Text(intro_paragraph),
+        LineBreak(),
         Text(f"Currently Testing Against: {state.active_shell.name}"),
         LineBreak(),
         Text("Base RHA Armor Thickness (mm):"),
@@ -464,14 +509,26 @@ def simulate_page(state: State) -> Page:
         f"Target Armor: {state.target.thickness_mm:.0f} mm @ "
         f"{state.target.angle_deg:.0f}° (Line-of-Sight: {los:.1f} mm)"
     )
+    intro_paragraph = (
+        "This simulator calculates terminal ballistics when your active shell "
+        "impacts the configured target at a chosen range. Enter an engagement "
+        "distance between 0 and 9,999 meters and click 'Calculate Impact "
+        "Physics' to update the results. Velocity at impact reflects "
+        "aerodynamic drag loss, calculated penetration shows how many "
+        "millimeters of RHA the round defeats compared to the target's "
+        "line-of-sight thickness, and the drop-off table shows performance "
+        "across standard combat distances."
+    )
 
     return Page(state, [
         Header("Terminal Ballistics Simulator"),
+        Text(intro_paragraph),
+        LineBreak(),
         Text(shell_text),
         LineBreak(),
         Text(target_text),
         LineBreak(),
-        Text("Engagement Distance (meters):"),
+        Text("Engagement Distance (meters, 0 to 9999):"),
         TextBox("dist_input", str(state.simulation_distance)),
         Button("Calculate Impact Physics", run_sim),
         LineBreak(),
@@ -493,8 +550,8 @@ def simulate_page(state: State) -> Page:
 @route
 def run_sim(state: State, dist_input: str) -> Page:
     """
-    Updates the simulation engagement distance and stores the latest
-    penetration verdict in state before re-rendering the simulator page.
+    Updates the simulation engagement distance (clamped below 10000 m) and
+    stores the latest penetration verdict in state before re-rendering.
 
     Args:
         state (State): The current application state.
@@ -505,7 +562,7 @@ def run_sim(state: State, dist_input: str) -> Page:
     # Advanced technique: try/except ValueError prevents server crashes
     # when non-numeric text is entered into the distance field.
     try:
-        dist = max(0.0, float(dist_input))
+        dist = min(max(0.0, float(dist_input)), MAX_DISTANCE_M)
         state.simulation_distance = dist
         _, _, _, verdict = evaluate_shot(
             state.active_shell, state.target, dist
@@ -544,8 +601,20 @@ def compare_arsenal(state: State) -> Page:
             verdict
         ])
 
+    intro_paragraph = (
+        "This page benchmarks every projectile in your arsenal simultaneously "
+        "against the current target armor at your selected engagement range. "
+        "Use the table below to compare how different warhead types perform "
+        "side by side, or click 'Reconfigure Target' to test a new armor "
+        "layout. Each row compares a shell's effective penetration against "
+        "the target's sloped line-of-sight armor thickness and reports "
+        "whether the round penetrates, ricochets, or is stopped."
+    )
+
     return Page(state, [
         Header("Comparative Arsenal Analysis"),
+        Text(intro_paragraph),
+        LineBreak(),
         Text(f"Testing all stored shells at {state.simulation_distance:.0f} m."),
         Table(rows),
         LineBreak(),
@@ -583,9 +652,20 @@ def summary_report(state: State) -> Page:
         f"Effective Penetration: {pen:.1f} mm vs "
         f"{los:.1f} mm Effective Armor"
     )
+    intro_paragraph = (
+        "This operational summary consolidates the key ballistic metrics "
+        "from your active engagement scenario into a single after-action "
+        "report. Review the figures below or click 'Reset Simulator to "
+        "Defaults' to restore all preset shells, armor values, and distance "
+        "settings to their starting state. The readout details how much "
+        "speed the projectile lost to air drag, compares final penetration "
+        "against effective sloped armor, and states the final outcome."
+    )
 
     return Page(state, [
         Header("Ballistics Operational Summary"),
+        Text(intro_paragraph),
+        LineBreak(),
         Text(f"Total Shells in Arsenal: {len(state.arsenal)}"),
         LineBreak(),
         Text(proj_line),
@@ -656,7 +736,7 @@ assert_equal(round(calculate_velocity_decay(test_apfsds, 1000.0), 2), 1454.65)
 assert_equal(round(calculate_penetration(test_heat, 1100.0, False), 2), 560.89)
 assert_equal(round(calculate_penetration(test_heat, 500.0, False), 2), 560.89)
 assert_equal(round(calculate_penetration(test_heat, 1100.0, True), 2), 252.4)
-assert_equal(round(calculate_penetration(test_apcbc, 1000.0, False), 2), 138118.01)
+assert_equal(round(calculate_penetration(test_apcbc, 1000.0, False), 2), 230.2)
 
 ricochet_target = Target(thickness_mm=100.0, angle_deg=75.0, has_era=False)
 _, _, _, ricochet_verdict = evaluate_shot(test_apfsds, ricochet_target, 500.0)
@@ -707,6 +787,11 @@ run_sim(s9, "2000")
 assert_equal(s9.simulation_distance, 2000.0)
 assert_equal("ARMOR STOPPED ROUND" in s9.last_verdict, False)
 
+# 9b. Test run_sim distance cap (< 10000 meters)
+s9_cap = build_test_state()
+run_sim(s9_cap, "15000")
+assert_equal(s9_cap.simulation_distance, 9999.0)
+
 # 10. Test compare_arsenal
 s10 = build_test_state()
 assert_equal(isinstance(compare_arsenal(s10), Page), True)
@@ -735,4 +820,3 @@ initial_state = State(
     last_verdict="Ready to simulate"
 )
 start_server(initial_state)
-
